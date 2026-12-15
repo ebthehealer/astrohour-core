@@ -153,6 +153,51 @@ pub fn lunar_day(dt: DateTime<Utc>) -> u8 {
     ((sun_moon_elongation(dt) / 12.0).floor() as u8 + 1).clamp(1, 30)
 }
 
+/// Most recent new moon at or before `dt` (elongation crosses 360°→0°).
+fn previous_new_moon(dt: DateTime<Utc>) -> DateTime<Utc> {
+    // Signed elongation in (-180, 180]; new moon is where it crosses 0 upward.
+    let signed = |t: DateTime<Utc>| {
+        let e = sun_moon_elongation(t);
+        if e > 180.0 { e - 360.0 } else { e }
+    };
+    let e = sun_moon_elongation(dt);
+    let est = dt - chrono::Duration::seconds((e / 360.0 * 29.530_588 * 86400.0) as i64);
+    let mut lo = est - chrono::Duration::hours(36);
+    let mut hi = est + chrono::Duration::hours(36);
+    for _ in 0..40 {
+        let mid = lo + (hi - lo) / 2;
+        if signed(mid) < 0.0 { lo = mid } else { hi = mid }
+    }
+    let nm = lo + (hi - lo) / 2;
+    if nm > dt { nm - chrono::Duration::seconds((29.530_588 * 86400.0) as i64) } else { nm }
+}
+
+/// Location-aware lunar day (1–30), traditional method.
+///
+/// Day 1 begins at the astronomical new moon; each later day begins at the
+/// next moonrise for the observer. Numbering restarts at each new moon and is
+/// capped at 30. Matches the Ask the Moon / astrolab server.
+pub fn lunar_day_at(dt: DateTime<Utc>, lat: f64, lon: f64) -> u8 {
+    let Ok(loc) = SolLocation::new(lat, lon) else { return lunar_day(dt) };
+    let nm = previous_new_moon(dt);
+    let alt = |t: DateTime<Utc>| lunar_position(&loc, &t).altitude;
+    const THRESH: f64 = -0.834;
+    let step = chrono::Duration::minutes(10);
+    let mut day: u32 = 1;
+    let mut t = nm;
+    let mut a = alt(t);
+    while t < dt {
+        let n = (t + step).min(dt);
+        let b = alt(n);
+        if a < THRESH && b >= THRESH {
+            day += 1; // moonrise between t and n
+        }
+        t = n;
+        a = b;
+    }
+    day.clamp(1, 30) as u8
+}
+
 /// Current moon phase data: phase, illumination, lunar day, elongation.
 ///
 /// # Example
@@ -230,5 +275,19 @@ mod zodiac_tests {
         let m = moon_phase(dt);
         assert!((m.ecliptic_longitude_deg - 133.17).abs() < 0.1, "{}", m.ecliptic_longitude_deg);
         assert_eq!(m.sign, ZodiacSign::Leo);
+    }
+}
+
+#[cfg(test)]
+mod lunar_day_loc_tests {
+    use super::*;
+    use chrono::TimeZone;
+    #[test]
+    fn boston_area_2026_12_15() {
+        // Server (Swiss Ephemeris, moonrise-based): day 8 began 11:07 EST Dec 15.
+        let before = Utc.with_ymd_and_hms(2026, 12, 15, 16, 0, 0).unwrap();
+        let after  = Utc.with_ymd_and_hms(2026, 12, 15, 18, 20, 0).unwrap();
+        assert_eq!(lunar_day_at(before, 42.4604, -71.3490), 7);
+        assert_eq!(lunar_day_at(after,  42.4604, -71.3490), 8);
     }
 }

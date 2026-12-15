@@ -22,7 +22,7 @@ pub use types::{
 };
 pub use solar::sunrise_sunset;
 pub use hours::{planetary_hours, current_hour, minutes_remaining, day_ruler};
-pub use lunar::{sun_moon_elongation, lunar_day, moon_phase};
+pub use lunar::{sun_moon_elongation, lunar_day, lunar_day_at, moon_phase};
 pub use display::status_bar_text;
 
 use chrono::NaiveDate;
@@ -52,7 +52,8 @@ pub fn day_schedule(date: NaiveDate, loc: Location) -> DaySchedule {
     let ruler = hours::day_ruler(date);
     let all_hours = hours::planetary_hours(date, loc);
     let now_utc = chrono::Utc::now();
-    let moon = lunar::moon_phase(now_utc);
+    let mut moon = lunar::moon_phase(now_utc);
+    moon.lunar_day = lunar::lunar_day_at(now_utc, loc.lat, loc.lon);
 
     // Moonrise / moonset via solunatus (same crate used for solar)
     let sol_loc = SolLocation::new(loc.lat, loc.lon).expect("invalid lat/lon");
